@@ -46,7 +46,7 @@ SOURCE_CHECKSUMS_QUERY = """
 query SourceChecksums($sourceId: Int!, $first: Int = 500) {
   source(id: $sourceId) {
     id
-    checksums(pagination: { first: $first }) {
+    checksums(first: $first) {
       totalCount
       edges {
         node {
