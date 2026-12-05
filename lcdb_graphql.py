@@ -1,7 +1,7 @@
 import requests
 from typing import Any, Dict, List
 
-GRAPHQL_ENDPOINT = "https://graphql.lcdb.org"
+GRAPHQL_ENDPOINT = "https://graphql.etreedb.org"
 
 
 class LCDBLookupError(Exception):
@@ -46,7 +46,7 @@ SOURCE_CHECKSUMS_QUERY = """
 query SourceChecksums($sourceId: Int!, $first: Int = 500) {
   source(id: $sourceId) {
     id
-    checksums(pagination: { first: $first }) {
+    checksums(first: $first) {
       totalCount
       edges {
         node {
