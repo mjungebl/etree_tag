@@ -1,7 +1,7 @@
 import requests
 from typing import Any, Dict, List
 
-GRAPHQL_ENDPOINT = "https://graphql.lcdb.org"
+GRAPHQL_ENDPOINT = "https://graphql.etreedb.org"
 
 
 class LCDBLookupError(Exception):
