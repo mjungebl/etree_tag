@@ -22,6 +22,18 @@ class ConfigUpgradeRequired(ValueError):
         )
 
 
+class ConfigTooNew(ValueError):
+    """A configuration uses a newer schema than this release supports."""
+
+    def __init__(self, version: int):
+        self.supported_version = CONFIG_VERSION
+        super().__init__(
+            f"This config uses version {version}, but this copy of Etree Tag supports "
+            f"version {CONFIG_VERSION}. It may have been saved by a newer release or "
+            "a development branch. Your settings file is unchanged."
+        )
+
+
 @dataclass
 class RunConfig:
     library_folder: str = ""
@@ -138,6 +150,8 @@ def _read_config(path: Path, require_version: bool) -> dict:
     version = data.get("config_version")
     if type(version) is int and 1 <= version < CONFIG_VERSION:
         raise ConfigUpgradeRequired(version, CONFIG_VERSION)
+    if type(version) is int and version > CONFIG_VERSION:
+        raise ConfigTooNew(version)
     if (version is not None or require_version) and (
         type(version) is not int or version != CONFIG_VERSION
     ):

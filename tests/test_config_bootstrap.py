@@ -1,3 +1,4 @@
+import os
 from datetime import datetime
 from pathlib import Path
 from types import SimpleNamespace
@@ -115,7 +116,7 @@ def test_versioned_config_resolves_path_origins_and_rejects_invalid_values(tmp_p
     )
 
     config_path.write_text("config_version = 6\n", encoding="utf-8")
-    with pytest.raises(ValueError, match="Unsupported config_version"):
+    with pytest.raises(config_service.ConfigTooNew, match="supports version 5"):
         load_app_config(config_path, user_config=True)
 
     config_path.write_text(
@@ -123,6 +124,58 @@ def test_versioned_config_resolves_path_origins_and_rejects_invalid_values(tmp_p
     )
     with pytest.raises(ValueError, match="run.clear_tags"):
         load_app_config(config_path, user_config=True)
+
+
+def test_newer_config_offers_compatible_backups_for_one_run(tmp_path, monkeypatch, capsys):
+    config_path = tmp_path / "config.toml"
+    version = config_service.CONFIG_VERSION
+    newest = tmp_path / f"config.toml.v{version}.bak.2"
+    oldest = tmp_path / f"config.toml.v{version}.bak"
+    invalid = tmp_path / f"config.toml.v{version}.bak.3"
+    older_schema = tmp_path / f"config.toml.v{version - 1}.bak"
+    sources = {
+        config_path: f"config_version = {version + 1}\n",
+        newest: (
+            f'config_version = {version}\n[run]\nlibrary_folder = "show"\n'
+            'scan_subfolders = false\n'
+        ),
+        oldest: f"config_version = {version}\n",
+        invalid: f"config_version = {version}\n[run]\nclear_tags = 'invalid'\n",
+        older_schema: f"config_version = {version - 1}\n",
+    }
+    show = tmp_path / "show"
+    show.mkdir()
+    for offset, (path, contents) in enumerate(sources.items()):
+        path.write_text(contents, encoding="utf-8")
+        date = 1_700_000_000 - offset * 60
+        os.utime(path, (date, date))
+    monkeypatch.setattr(cli, "user_config_path", lambda: config_path)
+    calls = []
+    monkeypatch.setattr(cli, "SQLiteEtreeDB", lambda path: SimpleNamespace(close=lambda: None))
+    monkeypatch.setattr(cli, "_configure_logging", lambda *args: None)
+    monkeypatch.setattr(cli.ConcertTagger, "tag_shows", lambda *args, **kwargs: calls.append(args))
+
+    monkeypatch.setattr(cli.sys, "stdin", SimpleNamespace(isatty=lambda: False))
+    monkeypatch.setattr("builtins.input", lambda prompt: pytest.fail(prompt))
+    assert cli.main([]) == 1
+    error = capsys.readouterr().err
+    assert "development branch" in error
+    assert "--config" in error
+    assert f"1. {newest}" in error
+    assert f"2. {oldest}" in error
+    assert str(invalid) not in error
+    assert str(older_schema) not in error
+
+    monkeypatch.setattr(cli.sys, "stdin", SimpleNamespace(isatty=lambda: True))
+    answers = iter(("", "invalid", "1", ""))
+    monkeypatch.setattr("builtins.input", lambda prompt: next(answers))
+    assert cli.main([]) == 1
+    assert calls == []
+    assert cli.main(["--database", str(tmp_path / "catalog.db")]) == 0
+    assert calls[0][0] == [show.as_posix()]
+    assert cli.main([]) == 1
+    assert len(calls) == 1
+    assert {path: path.read_text(encoding="utf-8") for path in sources} == sources
 
 
 def test_version_one_upgrade_keeps_saved_values_and_backs_up_original(

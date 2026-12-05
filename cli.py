@@ -1,6 +1,7 @@
 import argparse
 import logging
 import os
+import re
 import shutil
 import sys
 from datetime import datetime
@@ -10,7 +11,10 @@ from time import perf_counter
 
 from recordingfiles import RecordingFolder
 from services.bootstrap import create_user_config, save_flac_path, upgrade_user_config, user_config_path
-from services.config import ConfigUpgradeRequired, LIBRARY_LOG_PATH, SHIPPED_CONFIG, load_app_config
+from services.config import (
+    AppConfig, ConfigTooNew, ConfigUpgradeRequired, LIBRARY_LOG_PATH, SHIPPED_CONFIG,
+    load_app_config,
+)
 
 from services.exceptions import FolderProcessingError, TaggerError
 from services.log_format import PrivatePathFormatter
@@ -120,6 +124,45 @@ def _configure_logging(log_file: str, verbose: bool) -> None:
     root_logger.addHandler(console_handler)
 
 
+def _choose_config_backup(path: Path, error: ConfigTooNew) -> tuple[Path, AppConfig] | None:
+    print(f"Configuration error ({path}): {error}", file=sys.stderr)
+    print("Run a compatible copy of Etree Tag or pass a compatible file with --config.", file=sys.stderr)
+    backup_name = re.compile(rf"{re.escape(path.name)}\.v{error.supported_version}\.bak(?:\.[0-9]+)?")
+    backups = []
+    for candidate in path.parent.iterdir():
+        if not backup_name.fullmatch(candidate.name) or not candidate.is_file():
+            continue
+        try:
+            config = load_app_config(candidate, user_config=True)
+            modified = candidate.stat().st_mtime
+        except (OSError, ValueError):
+            continue
+        backups.append((modified, candidate, config))
+    if not backups:
+        print("\nNo compatible config backups found.", file=sys.stderr)
+        return None
+
+    backups.sort(key=lambda backup: (backup[0], backup[1].name), reverse=True)
+    interactive = sys.stdin.isatty()
+    output = sys.stdout if interactive else sys.stderr
+    print("\nCompatible config backups (last modified)", file=output)
+    for index, (modified, candidate, _) in enumerate(backups, 1):
+        date = datetime.fromtimestamp(modified).isoformat(sep=" ", timespec="seconds")
+        print(f"  {index}. {candidate.absolute()} ({date})", file=output)
+    if not interactive:
+        return None
+
+    print("\nA selected backup supplies settings for this run only. Settings will not be saved.")
+    while True:
+        answer = input("Choose a backup number or press Enter to exit: ").strip()
+        if not answer:
+            return None
+        for index, (_, candidate, config) in enumerate(backups, 1):
+            if answer == str(index):
+                return candidate, config
+        print(f"Enter a number from 1 to {len(backups)}, or press Enter to exit.")
+
+
 def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
     start = perf_counter()
@@ -144,6 +187,12 @@ def main(argv: list[str] | None = None) -> int:
             return 0
         try:
             config = load_app_config(path, user_config=managed_config)
+        except ConfigTooNew as exc:
+            selected = _choose_config_backup(path, exc)
+            if selected is None:
+                return 1
+            path, config = selected
+            managed_config = False
         except ConfigUpgradeRequired as exc:
             if not sys.stdin.isatty():
                 print(
