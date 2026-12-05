@@ -1,4 +1,5 @@
 import hashlib
+import os
 import struct
 from pathlib import Path
 from types import SimpleNamespace
@@ -12,6 +13,7 @@ import lcdb_graphql
 from recordingfiles import RecordingFolder
 from services import shn_conversion
 from services.config import SHIPPED_CONFIG
+from services.log_format import PrivatePathFormatter
 from services.verification import VerificationFailed
 
 
@@ -56,6 +58,21 @@ def recording(tmp_path, monkeypatch):
         if isinstance(handler, cli.logging.FileHandler) and Path(handler.baseFilename).is_relative_to(tmp_path):
             cli.logging.getLogger().removeHandler(handler)
             handler.close()
+
+
+def test_log_formatter_shortens_current_profile_and_preserves_other_paths(monkeypatch):
+    home = Path.home()
+    roaming = home / "AppData" / "Roaming"
+    monkeypatch.setenv("APPDATA", str(roaming))
+    record = cli.logging.LogRecord(
+        "test", cli.logging.INFO, __file__, 1, "Paths: %s and %s and %s",
+        (home / "shows", roaming / "python", r"C:\Library\shows"), None,
+    )
+    rendered = PrivatePathFormatter("%(message)s").format(record)
+    if os.name == "nt":
+        assert rendered == r"Paths: %USERPROFILE%\shows and %APPDATA%\python and C:\Library\shows"
+    else:
+        assert rendered == r"Paths: ~/shows and ~/AppData/Roaming/python and C:\Library\shows"
 
 
 @pytest.mark.parametrize("answer", ["", "y", "Yes", " yes", "yes ", None])
@@ -155,7 +172,8 @@ def test_mixed_preview_summarizes_outcomes_and_keeps_traceback_in_log(
 
     def match(self, **kwargs):
         if self.folder == unreachable:
-            lcdb_graphql.find_shnid_by_checksum(self.checksums[0])
+            lookup = compile("lookup(checksum)", "/home/example-user/catalog.py", "exec")
+            exec(lookup, {"lookup": lcdb_graphql.find_shnid_by_checksum, "checksum": self.checksums[0]})
         if self.folder == unmatched:
             return None
         return original_match(self, **kwargs)
@@ -187,7 +205,10 @@ def test_mixed_preview_summarizes_outcomes_and_keeps_traceback_in_log(
     assert expected_summary in manifest
     assert "Example FLAC tags for gd74-06-28.sbd/track.flac" in manifest
     assert "Traceback" not in manifest
-    assert "Traceback" in next(folder.parent.glob("*_mixed.log")).read_text()
+    log_text = next(folder.parent.glob("*_mixed.log")).read_text()
+    assert "Traceback" in log_text
+    assert "/home/<user>/catalog.py" in log_text
+    assert "example-user" not in log_text
     assert (changing / "track.flac").read_bytes() == original
 
 

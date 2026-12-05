@@ -13,6 +13,7 @@ from services.bootstrap import create_user_config, save_flac_path, upgrade_user_
 from services.config import ConfigUpgradeRequired, LIBRARY_LOG_PATH, SHIPPED_CONFIG, load_app_config
 
 from services.exceptions import FolderProcessingError, TaggerError
+from services.log_format import PrivatePathFormatter
 from services.shn_conversion import SOURCE_ARCHIVE, convert_shn, describe_conversion
 from services.verification import choose_flac, verify_show, verify_show_with_receipt
 from tagger import ConcertTagger, SQLiteEtreeDB
@@ -108,14 +109,14 @@ def _configure_logging(log_file: str, verbose: bool) -> None:
     file_handler = logging.FileHandler(log_file)
     file_handler.setLevel(level)
     file_handler.setFormatter(
-        logging.Formatter("%(asctime)s %(levelname)s %(name)s: %(message)s")
+        PrivatePathFormatter("%(asctime)s %(levelname)s %(name)s: %(message)s")
     )
     root_logger.addHandler(file_handler)
 
     console_handler = logging.StreamHandler()
     console_handler.setLevel(logging.ERROR)
     console_handler.addFilter(lambda record: record.name == logger.name)
-    console_handler.setFormatter(logging.Formatter("%(levelname)s: %(message)s"))
+    console_handler.setFormatter(PrivatePathFormatter("%(levelname)s: %(message)s"))
     root_logger.addHandler(console_handler)
 
 
