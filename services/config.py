@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import Dict, List, Optional
 import tomllib
 
-CONFIG_VERSION = 2
+CONFIG_VERSION = 5
 SHIPPED_CONFIG = Path(__file__).resolve().parents[1] / "config.toml"
 LIBRARY_LOG_PATH = Path("tagger_logs") / "tag_log.log"
 
@@ -22,6 +22,18 @@ class ConfigUpgradeRequired(ValueError):
         )
 
 
+class ConfigTooNew(ValueError):
+    """A configuration uses a newer schema than this release supports."""
+
+    def __init__(self, version: int):
+        self.supported_version = CONFIG_VERSION
+        super().__init__(
+            f"This config uses version {version}, but this copy of Etree Tag supports "
+            f"version {CONFIG_VERSION}. It may have been saved by a newer release or "
+            "a development branch. Your settings file is unchanged."
+        )
+
+
 @dataclass
 class RunConfig:
     library_folder: str = ""
@@ -29,6 +41,8 @@ class RunConfig:
     database: str = ""
     log_file: str = ""
     clear_tags: bool = False
+    verify: bool = False
+    reuse_verification: bool = False
 
 
 @dataclass
@@ -51,6 +65,13 @@ class PreferencesConfig:
     enable_filename_fallback: bool = False
     write_date: bool = False
     write_date_parts: bool = False
+
+
+@dataclass
+class ShnConversionConfig:
+    enabled: bool = False
+    compression_level: int = 8
+    paranoid: bool = False
 
 
 @dataclass
@@ -97,6 +118,7 @@ class AppConfig:
     supportfiles: SupportFilesConfig
     raw: Dict[str, object] = field(default_factory=dict)
     run: RunConfig = field(default_factory=RunConfig)
+    shn_conversion: ShnConversionConfig = field(default_factory=ShnConversionConfig)
 
     def to_mapping(self) -> Dict[str, object]:
         """Return a dict compatible with legacy code expecting nested mappings."""
@@ -128,6 +150,8 @@ def _read_config(path: Path, require_version: bool) -> dict:
     version = data.get("config_version")
     if type(version) is int and 1 <= version < CONFIG_VERSION:
         raise ConfigUpgradeRequired(version, CONFIG_VERSION)
+    if type(version) is int and version > CONFIG_VERSION:
+        raise ConfigTooNew(version)
     if (version is not None or require_version) and (
         type(version) is not int or version != CONFIG_VERSION
     ):
@@ -178,6 +202,7 @@ def _resolve_paths(data: dict, directory: Path) -> None:
 def _validate_config(data: dict) -> None:
     for section, model in (
         ("run", RunConfig()),
+        ("shn_conversion", ShnConversionConfig()),
         ("preferences", PreferencesConfig()),
         ("album_tag", AlbumTagConfig()),
         ("cover", CoverConfig()),
@@ -198,6 +223,8 @@ def _validate_config(data: dict) -> None:
             ):
                 label = "list of strings" if kind is list else kind.__name__
                 raise ValueError(f"{section}.{key} must be a {label}.")
+    if not 0 <= data.get("shn_conversion", {}).get("compression_level", 8) <= 12:
+        raise ValueError("shn_conversion.compression_level must be between 0 and 12.")
     if data.get("preferences", {}).get("year_format", "YYYY").upper() not in {"YY", "YYYY"}:
         raise ValueError("preferences.year_format must be YY or YYYY.")
     album = data.get("album_tag", {})
@@ -294,6 +321,10 @@ def build_app_config(path: Path, data: dict, *, inherit_defaults: bool) -> AppCo
         recording_folder=recording_folder,
         supportfiles=supportfiles,
         raw=data,
+        shn_conversion=ShnConversionConfig(**{
+            key: value for key, value in data.get("shn_conversion", {}).items()
+            if key in vars(ShnConversionConfig())
+        }),
         run=RunConfig(**{
             key: value for key, value in data.get("run", {}).items()
             if key in vars(RunConfig())
